@@ -46,11 +46,14 @@ JVM_AGENT_FILE_NAME := chaosblade-java-agent-$(BLADE_VERSION).jar
 # 外部资源配置
 # =============================================================================
 BLADE_OSS_URL := https://chaosblade.oss-cn-hangzhou.aliyuncs.com/agent/release
-JVM_SANDBOX_VERSION := 1.4.1-SNAPSHOT
+JVM_SANDBOX_VERSION := 1.4.2
 JVM_SANDBOX_NAME := sandbox-$(JVM_SANDBOX_VERSION)-bin.zip
-JVM_SANDBOX_OSS_URL := https://chaosblade.oss-cn-hangzhou.aliyuncs.com/agent/github/sandbox/$(JVM_SANDBOX_NAME)
+JVM_SANDBOX_OSS_URL := https://github.com/chaosblade-io/jvm-sandbox/releases/download/v$(JVM_SANDBOX_VERSION)/$(JVM_SANDBOX_NAME)
 JVM_SANDBOX_DEST_PATH := $(BUILD_TARGET_CACHE)/$(JVM_SANDBOX_NAME)
 JVM_SANDBOX_TARGET_PATH := $(BUILD_TARGET_LIB)/sandbox
+JVM_SANDBOX_ZIP ?=
+JVM_SANDBOX_SHA256 ?= f921cdcaca5be8d61bfb8a0a2bceecac0a00b692f0278e41090506917b861003
+JVM_SANDBOX_ARCHIVE = $(if $(strip $(JVM_SANDBOX_ZIP)),$(JVM_SANDBOX_ZIP),$(JVM_SANDBOX_DEST_PATH))
 
 # Java工具配置
 BLADE_JAVA_TOOLS_JAR_NAME := tools.jar
@@ -122,9 +125,20 @@ help:
 download-sandbox:
 	@echo "检查并下载外部依赖..."
 	@mkdir -p $(BUILD_TARGET_CACHE)
-	@if [ ! -f $(JVM_SANDBOX_DEST_PATH) ]; then \
+	@if [ -z "$(JVM_SANDBOX_ZIP)" ] && [ ! -f "$(JVM_SANDBOX_DEST_PATH)" ]; then \
 		echo "下载 JVM Sandbox..."; \
-		curl -L "$(JVM_SANDBOX_OSS_URL)" -o $(JVM_SANDBOX_DEST_PATH); \
+		curl -fL "$(JVM_SANDBOX_OSS_URL)" -o "$(JVM_SANDBOX_DEST_PATH)"; \
+	fi
+	@if [ -n "$(JVM_SANDBOX_SHA256)" ]; then \
+		set -e; \
+		if command -v sha256sum >/dev/null 2>&1; then \
+			actual=$$(sha256sum < "$(JVM_SANDBOX_ARCHIVE)"); \
+		else \
+			actual=$$(shasum -a 256 < "$(JVM_SANDBOX_ARCHIVE)"); \
+		fi; \
+		if [ "$${actual%% *}" != "$(JVM_SANDBOX_SHA256)" ]; then \
+			echo "JVM Sandbox SHA-256 missing or mismatched: $(JVM_SANDBOX_ARCHIVE)" >&2; exit 1; \
+		fi; \
 	fi
 	@if [ ! -f $(BLADE_JAVA_TOOLS_JAR_DEST_PATH) ]; then \
 		echo "下载 Java Tools..."; \
@@ -137,7 +151,7 @@ pre-build: download-sandbox
 	rm -rf $(BUILD_TARGET_PKG_DIR)
 	mkdir -p $(BUILD_TARGET_BIN) $(BUILD_TARGET_LIB) $(BUILD_TARGET_YAML)
 	@echo "解压 JVM Sandbox..."
-	unzip -q $(JVM_SANDBOX_DEST_PATH) -d $(BUILD_TARGET_LIB)
+	unzip -q "$(JVM_SANDBOX_ARCHIVE)" -d $(BUILD_TARGET_LIB)
 	cp $(BLADE_JAVA_TOOLS_JAR_DEST_PATH) $(JVM_SANDBOX_TARGET_PATH)
 
 # 构建Java项目

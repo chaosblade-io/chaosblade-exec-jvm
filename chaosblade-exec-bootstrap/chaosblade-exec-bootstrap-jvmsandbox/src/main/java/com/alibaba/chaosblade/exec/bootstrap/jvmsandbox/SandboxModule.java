@@ -21,7 +21,10 @@ import com.alibaba.chaosblade.exec.common.aop.PluginBean;
 import com.alibaba.chaosblade.exec.common.aop.PluginLifecycleListener;
 import com.alibaba.chaosblade.exec.common.aop.PointCut;
 import com.alibaba.chaosblade.exec.common.center.ManagerFactory;
+import com.alibaba.chaosblade.exec.common.exception.ExperimentException;
+import com.alibaba.chaosblade.exec.common.model.Model;
 import com.alibaba.chaosblade.exec.common.model.ModelSpec;
+import com.alibaba.chaosblade.exec.common.plugin.MethodConstant;
 import com.alibaba.chaosblade.exec.common.transport.Request;
 import com.alibaba.chaosblade.exec.common.transport.Response;
 import com.alibaba.chaosblade.exec.common.transport.Response.Code;
@@ -33,10 +36,10 @@ import com.alibaba.chaosblade.exec.service.handler.DispatchService;
 import com.alibaba.jvm.sandbox.api.Information;
 import com.alibaba.jvm.sandbox.api.Module;
 import com.alibaba.jvm.sandbox.api.ModuleLifecycle;
-import com.alibaba.jvm.sandbox.api.event.Event;
 import com.alibaba.jvm.sandbox.api.event.Event.Type;
 import com.alibaba.jvm.sandbox.api.filter.Filter;
 import com.alibaba.jvm.sandbox.api.http.Http;
+import com.alibaba.jvm.sandbox.api.resource.LoadedClassDataSource;
 import com.alibaba.jvm.sandbox.api.resource.ModuleEventWatcher;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.type.MapType;
@@ -44,6 +47,7 @@ import com.fasterxml.jackson.databind.type.TypeFactory;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -68,6 +72,7 @@ public class SandboxModule implements Module, ModuleLifecycle, PluginLifecycleLi
   private static Map<String, Integer> watchIds = new ConcurrentHashMap<String, Integer>();
 
   @Resource private ModuleEventWatcher moduleEventWatcher;
+  @Resource private LoadedClassDataSource loadedClassDataSource;
   /** dispatcher service for handing request */
   private DispatchService dispatchService = new DefaultDispatchService();
 
@@ -195,28 +200,91 @@ public class SandboxModule implements Module, ModuleLifecycle, PluginLifecycleLi
 
   @Override
   public void add(PluginBean plugin) {
-    PointCut pointCut = plugin.getPointCut();
-    if (pointCut == null) {
-      return;
+    if (plugin.getPointCut() != null) {
+      watchIds.put(watchKey(plugin), watch(plugin, null));
     }
+  }
+
+  @Override
+  public void addMethodWatch(PluginBean plugin, Model model) throws ExperimentException {
+    String targetClass = model.getMatcher().get(MethodConstant.CLASS_MATCHER_NAME);
+    String targetMethod = model.getMatcher().get(MethodConstant.METHOD_MATCHER_NAME);
+    int loadedBeforeWatch = countLoadedClasses(targetClass);
+    WatchProgress progress = new WatchProgress();
+    int watchId = watch(plugin, progress);
+    if (progress.failure != null || !progress.finished || progress.successes != progress.total
+        || progress.affectedClasses < progress.total || progress.total < loadedBeforeWatch) {
+      moduleEventWatcher.delete(watchId);
+      String reason = progress.failure == null
+          ? "No enhancement confirmed for one or more already loaded definitions"
+          : progress.failure;
+      throw new ExperimentException(targetClass + "#" + targetMethod + ": " + reason);
+    }
+    if (progress.total == 0) {
+      model.markEnhancementPending();
+    }
+    watchIds.put(watchKey(plugin), watchId);
+  }
+
+  private int countLoadedClasses(String className) {
+    int count = 0;
+    Iterator<Class<?>> classes = loadedClassDataSource.iteratorForLoadedClasses();
+    while (classes.hasNext()) {
+      if (classes.next().getName().equals(className)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private int watch(PluginBean plugin, ModuleEventWatcher.Progress progress) {
+    PointCut pointCut = plugin.getPointCut();
     String enhancerName = plugin.getEnhancer().getClass().getSimpleName();
     Filter filter = SandboxEnhancerFactory.createFilter(enhancerName, pointCut);
-    // add after event listener. For the after event, the reason for adding the before event is to
-    // cache the
-    // necessary parameters.
     if (plugin.isAfterEvent()) {
-      int watcherId =
-          moduleEventWatcher.watch(
-              filter,
-              SandboxEnhancerFactory.createAfterEventListener(plugin),
-              Type.BEFORE,
-              Type.RETURN);
-      watchIds.put(PluginUtil.getIdentifierForAfterEvent(plugin), watcherId);
-    } else {
-      int watcherId =
-          moduleEventWatcher.watch(
-              filter, SandboxEnhancerFactory.createBeforeEventListener(plugin), Event.Type.BEFORE);
-      watchIds.put(PluginUtil.getIdentifier(plugin), watcherId);
+      return moduleEventWatcher.watch(
+          filter, SandboxEnhancerFactory.createAfterEventListener(plugin), progress,
+          Type.BEFORE, Type.RETURN);
+    }
+    return moduleEventWatcher.watch(
+        filter, SandboxEnhancerFactory.createBeforeEventListener(plugin), progress, Type.BEFORE);
+  }
+
+  private static String watchKey(PluginBean plugin) {
+    return plugin.isAfterEvent()
+        ? PluginUtil.getIdentifierForAfterEvent(plugin) : PluginUtil.getIdentifier(plugin);
+  }
+
+  private static final class WatchProgress implements ModuleEventWatcher.Progress {
+    private int total;
+    private int successes;
+    private int affectedClasses;
+    private boolean finished;
+    private String failure;
+
+    @Override
+    public void begin(int total) {
+      this.total = total;
+    }
+
+    @Override
+    public void progressOnSuccess(Class<?> clazz, int index) {
+      successes++;
+    }
+
+    @Override
+    public void progressOnFailed(Class<?> clazz, int index, Throwable cause) {
+      if (failure == null) {
+        Throwable reason = cause.getCause() == null ? cause : cause.getCause();
+        failure = clazz.getName() + ": " + reason.getClass().getSimpleName() + ": "
+            + reason.getMessage();
+      }
+    }
+
+    @Override
+    public void finish(int classCount, int methodCount) {
+      affectedClasses = classCount;
+      finished = true;
     }
   }
 
@@ -225,13 +293,7 @@ public class SandboxModule implements Module, ModuleLifecycle, PluginLifecycleLi
     if (plugin.getPointCut() == null) {
       return;
     }
-    String identifier;
-    // remove the after event plugin
-    if (plugin.isAfterEvent()) {
-      identifier = PluginUtil.getIdentifierForAfterEvent(plugin);
-    } else {
-      identifier = PluginUtil.getIdentifier(plugin);
-    }
+    String identifier = watchKey(plugin);
     Integer watcherId = watchIds.get(identifier);
     if (watcherId != null) {
       moduleEventWatcher.delete(watcherId);

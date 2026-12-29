@@ -39,6 +39,8 @@ public class ModelParser {
               "process",
               "pid",
               "debug",
+              "log-level",
+              "endpoint",
               "suid",
               "help",
               "pod",

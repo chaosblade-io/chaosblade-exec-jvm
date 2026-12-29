@@ -149,7 +149,9 @@ public class CreateHandler implements RequestHandler {
         return Response.ofFailure(Response.Code.SERVER_ERROR, ex.getMessage());
       }
 
-      return Response.ofSuccess(model.toString());
+      return model.enhancementPending()
+          ? Response.ofPending("Rule registered; target method enhancement pending verification")
+          : Response.ofSuccess(model.toString());
     }
     return Response.ofFailure(Response.Code.DUPLICATE_INJECTION, "the experiment exists");
   }

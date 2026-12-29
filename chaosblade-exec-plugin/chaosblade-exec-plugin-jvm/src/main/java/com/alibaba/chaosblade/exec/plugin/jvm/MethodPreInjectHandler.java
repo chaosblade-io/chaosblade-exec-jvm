@@ -42,7 +42,7 @@ public class MethodPreInjectHandler {
   public static void preHandleInjection(Model model) throws ExperimentException {
     MethodPlugin methodPlugin = createMethodPlugin(model);
     PluginLifecycleListener listener = getPluginLifecycleListener();
-    listener.add(new PluginBean(methodPlugin));
+    listener.addMethodWatch(new PluginBean(methodPlugin), model);
   }
 
   public static void preHandleRecovery(Model model) throws ExperimentException {
