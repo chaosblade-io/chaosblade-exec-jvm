@@ -16,6 +16,9 @@
 
 package com.alibaba.chaosblade.exec.common.aop;
 
+import com.alibaba.chaosblade.exec.common.exception.ExperimentException;
+import com.alibaba.chaosblade.exec.common.model.Model;
+
 /** @author Changjun Xiao */
 public interface PluginLifecycleListener {
 
@@ -25,6 +28,11 @@ public interface PluginLifecycleListener {
    * @param plugin
    */
   void add(PluginBean plugin);
+
+  default void addMethodWatch(PluginBean plugin, Model model) throws ExperimentException {
+    add(plugin);
+    model.markEnhancementPending();
+  }
 
   /**
    * Delete plugin bean

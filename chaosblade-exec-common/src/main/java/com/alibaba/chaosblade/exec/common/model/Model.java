@@ -24,6 +24,7 @@ public class Model {
   private String target;
   private MatcherModel matcher;
   private ActionModel action;
+  private volatile boolean enhancementPending;
 
   public Model(String target, String actionName) {
     this.target = target;
@@ -57,6 +58,14 @@ public class Model {
 
   public void setMatcher(MatcherModel matcher) {
     this.matcher = matcher;
+  }
+
+  public void markEnhancementPending() {
+    enhancementPending = true;
+  }
+
+  public boolean enhancementPending() {
+    return enhancementPending;
   }
 
   @Override

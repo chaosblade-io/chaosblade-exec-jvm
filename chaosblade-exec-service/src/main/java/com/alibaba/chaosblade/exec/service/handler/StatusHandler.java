@@ -47,7 +47,11 @@ public class StatusHandler implements RequestHandler {
     if (statusMetric == null) {
       return Response.ofFailure(Code.NOT_FOUND, "data not found");
     }
-    return Response.ofSuccess(String.valueOf(statusMetric.getCount()));
+    long count = statusMetric.getCount();
+    if (count == 0 && statusMetric.getModel().enhancementPending()) {
+      return Response.ofPending("0");
+    }
+    return Response.ofSuccess(String.valueOf(count));
   }
 
   @Override

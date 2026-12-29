@@ -55,6 +55,10 @@ public class Response {
     return new Response(Code.OK, true, null, result);
   }
 
+  public static Response ofPending(String result) {
+    return new Response(Code.ACCEPTED, true, null, result);
+  }
+
   /**
    * Construct a failed response with given error message.
    *
@@ -168,6 +172,7 @@ public class Response {
   /** Response code */
   public enum Code {
     OK(200, "success"),
+    ACCEPTED(202, "accepted; method enhancement pending verification"),
     NOT_FOUND(404, "request handler not found"),
     ILLEGAL_PARAMETER(405, "illegal parameter"),
     DUPLICATE_INJECTION(406, "duplicate injection"),
